@@ -5,7 +5,7 @@ data "google_project" "host" {
 locals {
   name          = var.name
   app_count     = var.deploy_app ? 1 : 0
-  infra_version = "0.0.2"
+  infra_version = "0.0.3"
 
   labels = merge(
     {

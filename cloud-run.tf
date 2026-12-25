@@ -86,6 +86,7 @@ resource "google_cloud_run_service" "app" {
             ALERTYSENSE_TEAM_NAME          = var.team_name
             ALERTYSENSE_ENV                = var.environment
             ALERTYSENSE_INFRA_VERSION      = local.infra_version
+            CLOUD_PROVIDER                 = "gcp"
             },
           var.enable_iam_db_auth ? { DATABASE_PASSWORD = "" } : {})
           content {
