@@ -1,0 +1,13 @@
+project_id       = "acme-platform-prod"
+region           = "europe-west1"
+team_name        = "Platform Engineering"
+iap_members      = ["group:platform-engineering@example.com"]
+operator_members = ["group:platform-sre@example.com"]
+watched_projects = ["acme-shop-prod", "acme-billing-prod"]
+
+app_image   = "europe-west1-docker.pkg.dev/acme-platform-prod/alertysense/app:1.0.0"
+agent_image = "europe-west1-docker.pkg.dev/acme-platform-prod/alertysense/agent:1.0.0"
+
+private_network = "projects/acme-network-prod/global/networks/shared-vpc"
+vpc_connector   = "projects/acme-platform-prod/locations/europe-west1/connectors/alertysense-vpc"
+kms_key_name    = "projects/acme-security-prod/locations/europe-west1/keyRings/platform/cryptoKeys/alertysense"

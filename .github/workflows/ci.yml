@@ -1,0 +1,38 @@
+name: Terraform CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Format, Validate, TFLint & Trivy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+          terraform_wrapper: false
+      - uses: terraform-linters/setup-tflint@v4
+      - name: Format check & validate all modules/examples
+        run: |
+          terraform fmt -check -recursive
+          for dir in . modules/watched-project examples/quickstart examples/enterprise-ha bootstrap-github-wif; do
+            echo "Validating $dir"
+            (cd "$dir" && terraform init -backend=false -input=false >/dev/null && terraform validate)
+          done
+          tflint --init
+          tflint
+      - name: Trivy IaC security scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"

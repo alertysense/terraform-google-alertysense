@@ -1,0 +1,10 @@
+project_id       = "acme-platform-staging"
+region           = "europe-west1"
+team_name        = "Platform Engineering"
+environment      = "staging"
+iap_members      = ["group:platform-engineering@example.com"]
+watched_projects = ["acme-shop-staging", "acme-billing-staging"]
+
+# Build and push images to the Artifact Registry repo created by this module, then set:
+app_image   = "europe-west1-docker.pkg.dev/acme-platform-staging/alertysense/app:1.0.0"
+agent_image = "europe-west1-docker.pkg.dev/acme-platform-staging/alertysense/agent:1.0.0"
