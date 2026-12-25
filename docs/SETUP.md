@@ -47,7 +47,7 @@ Grant the principal running `terraform apply` (your CI service account or platfo
 |---|---|
 | **Quickstart / Evaluation / Staging** | Defaults (auto-generated secrets, connector-only Cloud SQL, `high_availability = false`) |
 | **Hardened Enterprise Production** | `high_availability = true`, `enable_iam_db_auth = true`, `private_network` + `vpc_connector`, `kms_key_name` (CMEK) |
-| **Bring-Your-Own Secrets (Vault / CyberArk / Kiya)** | `existing_db_password_secret_id`, `existing_master_key_secret_id` |
+| **Bring-Your-Own Secrets (Vault / CyberArk / External Secrets)** | `existing_db_password_secret_id`, `existing_master_key_secret_id` |
 | **Landing Zone Manages APIs & Registry Centrally** | `enable_apis = false`, `create_artifact_registry = false` |
 | **Multi-Team / Separate Project Ownership** | Use `watched_projects = [...]`, or drop `modules/watched-project` into each team's own Terraform repo, or set `log_sink_folder_id` |
 | **Corporate Load Balancer / Cloud Armor** | `ingress = "internal-and-cloud-load-balancing"` |
@@ -124,7 +124,7 @@ module "alertysense" {
   db_disk_autoresize_limit_gb = 100
   deletion_protection         = true
 
-  # Optional: Bring-your-own master key secret (from Vault / CyberArk / Kiya)
+  # Optional: Bring-your-own master key secret (from Vault / CyberArk / External Secrets)
   existing_master_key_secret_id = "alertysense-master-key"
 }
 ```
@@ -233,3 +233,72 @@ Add a `renovate.json` to your infrastructure repo to receive automatic PRs whene
 
 ### Clean Teardown / Uninstall
 Before running `terraform destroy` on an evaluation environment, set `deletion_protection = false` and apply once so Cloud SQL can be destroyed cleanly.
+
+---
+
+## 7. Runtime Environment Variables Reference
+
+You do **not** need to configure environment variables manually when deploying with this module — Cloud Run receives everything it needs automatically. This reference explains what the module injects, which secrets are mounted at boot, and why integration secrets are intentionally **not** environment variables.
+
+### 7.1 Wired Automatically by This Module (Plain Values)
+
+| Environment Variable | Set From | Purpose |
+|---|---|---|
+| `DATABASE_URL` | Cloud SQL instance (`private_network`, `enable_iam_db_auth`) | JDBC connection string for PostgreSQL 17 via Cloud SQL Connector (`ipTypes=PRIVATE` when Private IP is enabled) |
+| `DATABASE_USER` | `enable_iam_db_auth` (`alertysense` or IAM service account) | Database user name |
+| `ALERTYSENSE_WORK_DIR` | Fixed (`/tmp/alertysense/work`) | Ephemeral scratch directory inside the container |
+| `ALERTYSENSE_AGENT_RUNNER` | Fixed (`cloud-run-job`) | Selects the Cloud Run v2 Job runner for isolated investigations |
+| `ALERTYSENSE_AGENT_JOB` | `google_cloud_run_v2_job.agent` | Full resource ID of the ephemeral investigation agent job |
+| `ALERTYSENSE_WORKSPACE_BUCKET` | `google_storage_bucket.workspaces` | Ephemeral GCS bucket for passing investigation context |
+| `ALERTYSENSE_INBOX_ALERTS_SUB` | `google_pubsub_subscription.alerts` | Pull subscription for Cloud Monitoring alert notifications |
+| `ALERTYSENSE_INBOX_ERRORS_SUB` | `google_pubsub_subscription.errors` | Pull subscription for Cloud Logging error streams |
+| `ALERTYSENSE_MAX_INVESTIGATIONS` | `var.max_concurrent_investigations` (default `2`) | Maximum concurrent AI agent investigations |
+| `ALERTYSENSE_IAP_AUDIENCE` | Host project number + Cloud Run service ID | Expected JWT audience for Google Cloud IAP verification |
+| `ALERTYSENSE_GCP_PROJECT` | `var.project_id` | Host GCP project ID |
+| `ALERTYSENSE_TEAM_NAME` | `var.team_name` | Team display name shown in the dashboard sidebar |
+| `ALERTYSENSE_ENV` | `var.environment` | Environment badge (`staging`, `production`, etc.) |
+| `ALERTYSENSE_INFRA_VERSION` | Module `local.infra_version` | Module version string for infra ↔ app compatibility reporting |
+
+### 7.2 Core Secrets Mounted as Environment Variables (Only 2)
+
+Only **two** bootstrap secrets are mounted into Cloud Run at startup because the application cannot boot without them:
+
+| Environment Variable | BYO Terraform Variable | Purpose |
+|---|---|---|
+| `DATABASE_PASSWORD` | `existing_db_password_secret_id` | Cloud SQL password. **Not mounted** (set to empty string) when `enable_iam_db_auth = true`. |
+| `ALERTYSENSE_MASTER_KEY` | `existing_master_key_secret_id` | 32-byte base64 AES-256-GCM key used to encrypt any settings stored in PostgreSQL. |
+
+### 7.3 Why Integration Secrets Are NOT Environment Variables
+
+Secrets for **GitHub (App `.pem` or PAT), Atlassian (Jira & Confluence), Slack, Email (SMTP), On-Call Paging, and AI Providers** do **not** need to be passed as environment variables:
+
+1. **Zero startup blockers:** Cloud Run refuses to start a revision if a mounted secret has no version yet. Mounting optional integration secrets would force every team to populate every secret before first boot.
+2. **Live rotation without restarts:** Secret Manager references (`sm://<secret-id>` or `projects/<project>/secrets/<id>/versions/latest`) configured in the UI are resolved on demand via Workload Identity with a 5-minute in-memory cache.
+3. **Flexible adoption:** Teams can store integration secrets in Google Secret Manager (recommended — see [Section 4](#4-storing-integration-secrets-in-google-secret-manager-optional-recommended)) or paste them directly in the UI (AES-256-GCM encrypted at rest with `ALERTYSENSE_MASTER_KEY`).
+
+### 7.4 Optional Runtime Environment Variables (Advanced / Non-Module Deployments)
+
+When running the AlertySense container outside this module (for example in local Docker, GKE, or behind a custom OIDC proxy), the application also supports these optional variables:
+
+| Category | Environment Variable | Default | Purpose |
+|---|---|---|---|
+| **Server & DB Pool** | `PORT` | `8080` | HTTP listen port |
+| | `DATABASE_POOL_MAX` | `10` | Maximum HikariCP connection pool size |
+| | `DATABASE_POOL_MIN_IDLE` | `2` | Minimum idle HikariCP connections |
+| **Tuning & Retention** | `ALERTYSENSE_THRESHOLD_MIN` | `10` | Minimum error occurrences before triggering investigation |
+| | `ALERTYSENSE_THRESHOLD_WINDOW` | `5m` | Sliding window for error threshold counting |
+| | `ALERTYSENSE_RETENTION_DAYS` | `90` | Days to retain incident occurrence history |
+| | `ALERTYSENSE_PUBLIC_URL` | `http://localhost:8080` | External dashboard URL used in links and notifications |
+| | `ALERTYSENSE_OSV_URL` | `https://api.osv.dev` | OSV vulnerability API endpoint for security scans |
+| | `ALERTYSENSE_LOCAL_SCAN_ROOT` | *(empty)* | Optional local repository root for offline/local scans |
+| | `ALERTYSENSE_MOBILE_RELAY` | `wss://relay.alertysense.com` | Relay endpoint for optional mobile notifications |
+| **Local / Docker** | `ALERTYSENSE_MASTER_KEY_FILE` | `~/.alertysense/master.key` | File path fallback when `ALERTYSENSE_MASTER_KEY` is unset |
+| | `ALERTYSENSE_AGENT_ADC_FILE` | `~/.config/gcloud/application_default_credentials.json` | ADC credentials file mounted for local Docker agent runs |
+| **Alternative Auth (Non-IAP)** | `ALERTYSENSE_OIDC_ISSUER` | *(empty)* | OIDC issuer URL (when not using Google Cloud IAP) |
+| | `ALERTYSENSE_OIDC_AUDIENCE` | *(empty)* | Expected OIDC token audience |
+| | `ALERTYSENSE_OIDC_JWKS_URL` | *(empty)* | Optional explicit OIDC JWKS endpoint |
+| | `ALERTYSENSE_ALB_ARN` | *(empty)* | Load balancer ARN for ALB JWT verification |
+| | `ALERTYSENSE_ALB_CLIENT_ID` | *(empty)* | Expected ALB OIDC client ID |
+| **Optional GitHub Bootstrap** | `GITHUB_APP_PRIVATE_KEY_SECRET` | *(empty)* | Optional Secret Manager *reference path* (not the key content) to pre-fill the GitHub App Private Key field on first boot; unset by default because `sm://<secret-id>` can be entered directly in the UI |
+| | `GITHUB_API_URL` | `https://api.github.com` | GitHub API base URL (GitHub Enterprise Server override) |
+| | `GITHUB_TOKEN` | *(empty)* | Optional fallback token for manifest fetches (normally configured in the UI) |

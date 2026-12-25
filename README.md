@@ -1,35 +1,45 @@
 # AlertySense Terraform Module for Google Cloud (`terraform-google-alertysense`)
 
-Production-ready, zero-dependency Terraform module for deploying **AlertySense** into your Google Cloud project:
+Production-ready, zero-dependency Terraform module for deploying **AlertySense** into any Google Cloud environment.
 
-- **Cloud Run Service** behind native **Google Identity-Aware Proxy (IAP)** (restricted strictly to Google Groups / authorized IAM principals — never `allUsers`).
-- **Ephemeral Non-Root Cloud Run v2 Agent Job** (`alertysense-agent`) with an isolated service account (zero DB, Secret Manager, Pub/Sub, or Git credentials).
-- **Cloud SQL PostgreSQL 17** with enforced SSL (`ENCRYPTED_ONLY`), PITR backups, audit logging flags, 50 GB disk auto-resize cap, optional HA (`REGIONAL`), optional Private IP, optional CMEK, and optional passwordless IAM DB auth.
-- **Pull-Only Pub/Sub Inbox** (separate alerts, errors, and dead-letter topics) + **Log Router error sinks** across watched GCP projects.
-- **Cloud Monitoring** Pub/Sub notification channel, optional per-service alert policies, and self-monitoring health alerts.
-- **Workload Identity Everywhere** — zero static cloud JSON keys.
+- **Full Setup Guide (all environments & enterprise hardening):** **[`docs/SETUP.md`](docs/SETUP.md)**
+- **Runtime Environment Variables Reference:** **[`docs/SETUP.md#7-runtime-environment-variables-reference`](docs/SETUP.md#7-runtime-environment-variables-reference)**
+- **Examples:** [`examples/quickstart/`](examples/quickstart/) · [`examples/enterprise-ha/`](examples/enterprise-ha/)
+- **Cross-Team Submodule:** [`modules/watched-project/`](modules/watched-project/)
 
 ## Quickstart
 
 ```hcl
 module "alertysense" {
-  source = "git::https://github.com/berat-kramp/terraform-google-alertysense.git?ref=v0.0.14"
+  source = "git::https://github.com/alertysense/terraform-google-alertysense.git?ref=v0.0.1"
 
   project_id       = "my-gcp-project"
   region           = "europe-west1"
   team_name        = "Platform Engineering"
   environment      = "production"
-  app_image        = "europe-west1-docker.pkg.dev/alertysense/alertysense/app:0.0.13"
-  agent_image      = "europe-west1-docker.pkg.dev/alertysense/alertysense/agent:0.0.13"
+
+  app_image        = "europe-west1-docker.pkg.dev/alertysense/alertysense/app:<APP_VERSION>"
+  agent_image      = "europe-west1-docker.pkg.dev/alertysense/alertysense/agent:<AGENT_VERSION>"
+
   iap_members      = ["group:platform-team@example.com"]
   watched_projects = ["my-gcp-project", "my-prod-workloads"]
 }
 ```
 
-See `examples/quickstart/` and `examples/enterprise-ha/` for full configurations (including BYO Secret Manager secrets, GitHub App private key secret shells, HA Cloud SQL, Private IP, and CMEK).
+## Module ↔ App Compatibility Matrix
 
-## Versioning & Upgrades
-- Pin a release tag (`?ref=vX.Y.Z`) and upgrade via normal Terraform PRs (compatible with Renovate & Dependabot).
-- Every release sets `ALERTYSENSE_INFRA_VERSION` on Cloud Run so the AlertySense dashboard can verify compatibility.
-- Stateful resources (`google_sql_database_instance`, `google_storage_bucket`, Secret Manager secrets) follow additive-only evolution.
-# terraform-google-alertysense
+Terraform module versions and container image versions are released independently so routine app updates never require infrastructure changes:
+
+| Terraform Module | Supported App / Agent Versions | Highlights |
+|---|---|---|
+| `v0.0.1` | `>= 0.0.12` | Cloud Run + IAP, ephemeral Agent v2 Job, Cloud SQL Postgres 17 (Private IP / IAM DB Auth / HA / CMEK), Pub/Sub pull inbox, Log Router sinks, Cloud Monitoring policies, Secret Manager viewer/accessor support |
+| `v0.0.2` | `>= 0.0.12` | Complete `docs/SETUP.md` guide, synced `ALERTYSENSE_INFRA_VERSION`, CI tag-version guard |
+
+## Enterprise Capabilities Built In
+- **Zero static cloud keys** (Workload Identity everywhere)
+- **Private-IP-only Cloud SQL** (`private_network` + `vpc_connector` + automatic `ipTypes=PRIVATE`)
+- **Passwordless Cloud SQL IAM DB Auth** (`enable_iam_db_auth = true`)
+- **Regional HA + PITR + CMEK** (`high_availability = true`, `kms_key_name`)
+- **Customer-Owned Secret Manager Secrets** (`existing_db_password_secret_id`, `existing_master_key_secret_id`, `existing_integration_secret_ids`)
+- **Isolated Non-Root Agent Sandbox** (`USER 10001`, separate zero-privilege SA with zero DB/Secret/Pub/Sub/Git access)
+- **Strict IAP Access Control** (Google Groups only; optional `ingress = "internal-and-cloud-load-balancing"` for Cloud Armor / corporate LB)
